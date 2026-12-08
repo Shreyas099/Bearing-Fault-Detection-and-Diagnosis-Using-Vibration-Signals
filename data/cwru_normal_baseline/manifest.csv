@@ -1,0 +1,5 @@
+"filename","dataset_label","fault_type","fault_diameter_inches","motor_load_hp","outer_race_position_clock","source_url","bytes","sha256","downloaded_utc"
+"97.mat","Normal_0","normal","","0","","https://engineering.case.edu/sites/default/files/97.mat","3903344","16bf48babcf1c7ac224bc1a81cd9eafdb27e42d5cf559761907e067e8eeadf3c","2026-10-25T03:45:23.3601922Z"
+"98.mat","Normal_1","normal","","1","","https://engineering.case.edu/sites/default/files/98.mat","7742720","37e6612c05e65c415dcfa2ab27a3fda648a5863160fa898b884a14743044e045","2026-10-25T03:45:24.0072382Z"
+"99.mat","Normal_2","normal","","2","","https://engineering.case.edu/sites/default/files/99.mat","15503928","4b97e6b5361f45efb6951dc3b1aebcdb3b89cb69d0f96d6f5c297dd9f45eee75","2026-10-25T03:45:28.7701572Z"
+"100.mat","Normal_3","normal","","3","","https://engineering.case.edu/sites/default/files/100.mat","7770624","88a5990cb541320e91505a1d72139e1993500ffe6e292a451011667f4138ca78","2026-10-25T03:45:29.3920821Z"
