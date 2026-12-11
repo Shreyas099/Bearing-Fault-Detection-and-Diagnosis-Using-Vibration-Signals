@@ -7,10 +7,11 @@ import numpy as np
 import pytest
 
 from errors import InvalidSettingError, InvalidSignalError
-from records import NOT_APPLICABLE, VibrationRecord
+from records import NOT_APPLICABLE, BearingDataset, VibrationRecord
 
 
-def make_record(record_id="IR007_0", fault_type="inner_race", diameter="0.007",load=0, samples=1000):
+def make_record(record_id="IR007_0", fault_type="inner_race", diameter="0.007",
+                load=0, samples=1000):
     """Build a small synthetic record for tests."""
     signal = np.sin(np.linspace(0, 20 * np.pi, samples))
     return VibrationRecord(record_id, signal, 12000, fault_type,
@@ -81,3 +82,64 @@ def test_record_equality():
     assert make_record() != make_record(samples=999)
     assert make_record() != "IR007_0"
 
+
+# --- BearingDataset -------------------------------------------------------
+
+def make_dataset():
+    """Two loads, each with one normal and one inner-race record."""
+    return BearingDataset([
+        make_record("Normal_0", "normal", None, load=0),
+        make_record("IR007_0", load=0),
+        make_record("Normal_1", "normal", None, load=1),
+        make_record("IR007_1", load=1),
+    ])
+
+
+def test_dataset_container_behaviour():
+    """len, membership, indexing, and class counts work as expected."""
+    dataset = make_dataset()
+    assert len(dataset) == 4
+    assert "IR007_1" in dataset and dataset["IR007_1"] in dataset
+    assert dataset.motor_loads == {0, 1}
+    assert dataset.class_counts() == {"normal": 2, "inner_race": 2}
+    with pytest.raises(KeyError, match="No record named"):
+        dataset["missing"]
+
+
+def test_dataset_rejects_duplicates_and_wrong_types():
+    """Duplicate identifiers and non-record objects cannot be added."""
+    dataset = make_dataset()
+    with pytest.raises(InvalidSignalError, match="Duplicate"):
+        dataset.add(make_record("IR007_0"))
+    with pytest.raises(TypeError):
+        dataset.add("not a record")
+
+
+def test_split_by_load_is_disjoint():
+    """Development and test partitions share no recording."""
+    development, test = make_dataset().split_by_load([1])
+    assert development.record_ids.isdisjoint(test.record_ids)
+    assert test.record_ids == {"Normal_1", "IR007_1"}
+    assert development.motor_loads == {0}
+
+
+def test_split_by_load_rejects_bad_loads():
+    """Unknown loads or holding out every load raise errors."""
+    dataset = make_dataset()
+    with pytest.raises(InvalidSettingError, match="not in dataset"):
+        dataset.split_by_load([5])
+    with pytest.raises(InvalidSettingError, match="remain for development"):
+        dataset.split_by_load([0, 1])
+
+
+def test_filter_and_add_operator():
+    """filter() selects by attribute and + merges disjoint datasets."""
+    dataset = make_dataset()
+    faulty = dataset.filter(fault_type="inner_race")
+    healthy = dataset.filter(status="healthy")
+    assert faulty.record_ids == {"IR007_0", "IR007_1"}
+    assert len(faulty + healthy) == 4
+    with pytest.raises(InvalidSignalError, match="overlap"):
+        faulty + dataset
+    with pytest.raises(InvalidSettingError, match="Unknown record attribute"):
+        dataset.filter(colour="red")

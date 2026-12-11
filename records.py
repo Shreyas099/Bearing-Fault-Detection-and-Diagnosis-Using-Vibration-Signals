@@ -3,11 +3,16 @@
 Course: AAI/CPE/EE 551 - Bearing Fault Detection and Diagnosis
 Author: Shreyas Rajeev
 
-``VibrationRecord`` holds one validated accelerometer recording with its labels and splits it into analysis windows.
+``VibrationRecord`` holds one validated accelerometer recording with its labels and splits it into analysis windows. ``BearingDataset`` is built by composition: it owns a collection of ``VibrationRecord`` objects and offers filtering, summaries, and leakage-free splits by motor load.
+
+Run ``python records.py`` to print a summary of the core CWRU dataset.
 """
+
+from collections import Counter
 
 import numpy as np
 
+import data_io
 from errors import InvalidSettingError, InvalidSignalError
 
 
@@ -171,9 +176,152 @@ class VibrationRecord:
                 f"fault_type={self.fault_type!r}, samples={len(self)})")
 
 
+class BearingDataset:
+    """A collection of ``VibrationRecord`` objects (composition).
+
+    Records are stored in a dictionary keyed by ``record_id``, so look-ups are fast and duplicate identifiers are rejected.
+    """
+
+    def __init__(self, records=None, name="CWRU bearing dataset"):
+        """Create a dataset, optionally filled with an iterable of records."""
+        self.name = name
+        self._records = {}
+        for record in records or []:
+            self.add(record)
+
+    @classmethod
+    def from_cwru(cls, data_dir=data_io.DEFAULT_DATA_DIR,
+                  target_rate=data_io.TARGET_SAMPLING_RATE):
+        """Load the core CWRU study (4 normal + 36 faulty recordings)."""
+        dataset = cls(name="CWRU core: 12k drive end + normal baseline")
+        for folder, row in data_io.select_core_rows(data_dir):
+            details = data_io.load_core_recording(folder, row, data_dir,
+                                                  target_rate)
+            dataset.add(VibrationRecord(**details))
+        return dataset
+
+    def add(self, record):
+        """Add one record, rejecting wrong types and duplicate identifiers."""
+        if not isinstance(record, VibrationRecord):
+            raise TypeError("BearingDataset only stores VibrationRecord objects")
+        if record.record_id in self._records:
+            raise InvalidSignalError(f"Duplicate record_id: {record.record_id}")
+        self._records[record.record_id] = record
+
+    @property
+    def records(self):
+        """List of records in insertion order."""
+        return list(self._records.values())
+
+    @property
+    def record_ids(self):
+        """Set of record identifiers."""
+        return set(self._records)
+
+    @property
+    def motor_loads(self):
+        """Set of motor loads (hp) present in the dataset."""
+        return {record.motor_load for record in self}
+
+    @property
+    def fault_types(self):
+        """Set of fault types present in the dataset."""
+        return {record.fault_type for record in self}
+
+    def filter(self, **conditions):
+        """Return a new dataset of records whose attributes match.
+
+        Example: ``dataset.filter(fault_type="ball", motor_load=2)``. ``getattr`` looks up each attribute by name, so any record attribute or property can be used as a condition.
+        """
+        sample = next(iter(self), None)
+        for attribute in conditions:
+            if sample is not None and not hasattr(sample, attribute):
+                raise InvalidSettingError(f"Unknown record attribute: {attribute}")
+
+        matches = [
+            record for record in self
+            if all(getattr(record, key) == value
+                   for key, value in conditions.items())
+        ]
+        return BearingDataset(matches, name=f"{self.name} (filtered)")
+
+    def split_by_load(self, test_loads):
+        """Split into development and test datasets by motor load.
+
+        Every window of a recording stays with its recording, so no test recording leaks into development. Set operations verify that the two partitions share no record identifiers.
+        """
+        test_loads = set(test_loads)
+        unknown = test_loads - self.motor_loads
+        if unknown:
+            raise InvalidSettingError(f"Loads not in dataset: {sorted(unknown)}")
+        if test_loads == self.motor_loads:
+            raise InvalidSettingError("At least one load must remain for development")
+
+        development = BearingDataset(
+            [r for r in self if r.motor_load not in test_loads],
+            name=f"{self.name} (development)")
+        test = BearingDataset(
+            [r for r in self if r.motor_load in test_loads],
+            name=f"{self.name} (test)")
+
+        # Leakage guard: partitions must be disjoint and together complete.
+        if development.record_ids & test.record_ids:
+            raise InvalidSettingError("Development and test records overlap")
+        if development.record_ids | test.record_ids != self.record_ids:
+            raise InvalidSettingError("Split lost records")
+        return development, test
+
+    def class_counts(self):
+        """Return a dictionary of record counts per fault type."""
+        return dict(Counter(record.fault_type for record in self))
+
+    def summary_rows(self):
+        """Return one metadata dictionary per record (for tables/CSV)."""
+        return [record.metadata() for record in self]
+
+    def __len__(self):
+        """Return the number of records."""
+        return len(self._records)
+
+    def __iter__(self):
+        """Iterate over records in insertion order."""
+        return iter(self._records.values())
+
+    def __getitem__(self, record_id):
+        """Return the record with the given identifier."""
+        try:
+            return self._records[record_id]
+        except KeyError:
+            raise KeyError(f"No record named '{record_id}' in {self.name}") from None
+
+    def __contains__(self, item):
+        """Support ``"IR007_0" in dataset`` and ``record in dataset``."""
+        if isinstance(item, VibrationRecord):
+            item = item.record_id
+        return item in self._records
+
+    def __add__(self, other):
+        """Combine two datasets that share no record identifiers."""
+        if not isinstance(other, BearingDataset):
+            return NotImplemented
+        overlap = self.record_ids & other.record_ids
+        if overlap:
+            raise InvalidSignalError(f"Datasets overlap: {sorted(overlap)}")
+        return BearingDataset(self.records + other.records,
+                              name=f"{self.name} + {other.name}")
+
+    def __str__(self):
+        """Return a short multi-line summary of the dataset."""
+        counts = ", ".join(f"{name}: {count}"
+                           for name, count in sorted(self.class_counts().items()))
+        loads = ", ".join(str(load) for load in sorted(self.motor_loads))
+        return (f"{self.name}\n  {len(self)} recordings ({counts})\n"
+                f"  motor loads (hp): {loads}")
+
+
 if __name__ == "__main__":
-    # Small self-check with a synthetic 1 s, 50 Hz sine "recording".
-    demo = VibrationRecord("demo", np.sin(2 * np.pi * 50 * np.arange(12000) / 12000),
-                           12000, "normal")
-    print(demo)
-    print("windows of 4096 with 50 % overlap:", demo.count_windows(4096, 2048))
+    # Dataset-summary utility; it does not run when the module is imported.
+    core = BearingDataset.from_cwru()
+    print(core)
+    for record in core:
+        print(" ", record)
