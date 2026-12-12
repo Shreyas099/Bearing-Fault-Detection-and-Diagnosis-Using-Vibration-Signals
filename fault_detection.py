@@ -4,7 +4,11 @@ Course: AAI/CPE/EE 551 - Bearing Fault Detection and Diagnosis
 Author: Amir Khan
 
 Stage 1 of the project. Healthy-reference limits are learned from normal development windows only: a safety margin times a high percentile of each metric. A percentile-based limit tolerates the differences between healthy recordings (for example, the 0 hp baseline vibrates about 25 % more than the others), which a mean + k*std limit from very similar windows does not. A window is flagged when any metric exceeds its limit, and the envelope spectrum then suggests the fault type from the strongest defect frequency. The limits are frozen before any test data is seen.
+
+``StreamingMonitor`` replays windows as if they arrived from a live sensor and raises an alarm when several recent windows are flagged.
 """
+
+from collections import deque
 
 import numpy as np
 
@@ -109,6 +113,63 @@ def evaluate_rule_detector(rows, limits):
     }
 
 
+class StreamingMonitor:
+    """Watch a stream of windows and raise alarms on persistent faults.
+
+    A fixed-length ``deque`` (a queue) keeps the most recent decisions; the oldest decision drops out automatically when a new one arrives. The alarm needs ``alarm_count`` flagged windows out of the last ``history``, which suppresses isolated false alarms.
+    """
+
+    STATES = ("OK", "WARNING", "ALARM")
+
+    def __init__(self, limits, history=8, alarm_count=5):
+        """Create a monitor with frozen reference limits."""
+        if not 0 < alarm_count <= history:
+            raise InvalidSettingError("Need 0 < alarm_count <= history")
+        self.limits = dict(limits)
+        self.history = history
+        self.alarm_count = alarm_count
+        self.recent = deque(maxlen=history)
+        self.log = []
+
+    @property
+    def flagged(self):
+        """Number of flagged windows currently in the queue."""
+        return sum(self.recent)
+
+    @property
+    def state(self):
+        """Current monitor state: OK, WARNING, or ALARM."""
+        if self.flagged >= self.alarm_count:
+            return "ALARM"
+        if self.flagged > 0:
+            return "WARNING"
+        return "OK"
+
+    def update(self, features):
+        """Process one window and return the new state."""
+        decision = detect_fault(features, self.limits)
+        self.recent.append(decision["status"] == "faulty")
+        self.log.append({"window": len(self.log), "state": self.state,
+                         "flags": ",".join(decision["flags"]),
+                         "fault_type": decision["fault_type"]})
+        return self.state
+
+    def run(self, feature_rows):
+        """Feed many windows; yield ``(index, state)`` after each one."""
+        for index, features in enumerate(feature_rows):
+            yield index, self.update(features)
+
+    def reset(self):
+        """Clear the queue and the log."""
+        self.recent.clear()
+        self.log.clear()
+
+    def __str__(self):
+        """Return the current state and queue occupancy."""
+        return (f"StreamingMonitor[{self.state}] {self.flagged}/{len(self.recent)} "
+                f"recent windows flagged (alarm at {self.alarm_count}/{self.history})")
+
+
 if __name__ == "__main__":
     # Tiny demonstration with hand-made feature dictionaries.
     healthy = [{"rms": 0.06 + 0.002 * i, "kurtosis": 3.0, "crest_factor": 3.8,
@@ -118,3 +179,7 @@ if __name__ == "__main__":
     print(reference)
     print(detect_fault(healthy[0], reference))
     print(detect_fault(fault, reference))
+    monitor = StreamingMonitor(reference, history=4, alarm_count=3)
+    for step, state in monitor.run([healthy[1], fault, fault, fault]):
+        print(step, state)
+    print(monitor)

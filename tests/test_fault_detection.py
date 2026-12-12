@@ -6,8 +6,9 @@ Author: Amir Khan
 import pytest
 
 from errors import InvalidSettingError, MissingClassError
-from fault_detection import (compute_reference_limits, detect_fault,
-                             evaluate_rule_detector, suggest_fault_type)
+from fault_detection import (StreamingMonitor, compute_reference_limits,
+                             detect_fault, evaluate_rule_detector,
+                             suggest_fault_type)
 
 
 def healthy_row(rms=0.06):
@@ -80,3 +81,16 @@ def test_evaluate_rule_detector_scores():
     assert scores["false_alarm_rate"] == 0.5
     assert scores["type_hint_accuracy"] == 1.0
 
+
+def test_streaming_monitor_raises_alarm_after_persistent_faults():
+    """The alarm needs alarm_count flags inside the rolling queue."""
+    monitor = StreamingMonitor(LIMITS, history=4, alarm_count=3)
+    states = [state for _, state in monitor.run(
+        [healthy_row(), faulty_row(), faulty_row(), faulty_row()])]
+    assert states == ["OK", "WARNING", "WARNING", "ALARM"]
+    # Healthy windows push old flags out of the fixed-length deque.
+    for _ in range(4):
+        monitor.update(healthy_row())
+    assert monitor.state == "OK" and len(monitor.recent) == 4
+    with pytest.raises(InvalidSettingError):
+        StreamingMonitor(LIMITS, history=2, alarm_count=3)
