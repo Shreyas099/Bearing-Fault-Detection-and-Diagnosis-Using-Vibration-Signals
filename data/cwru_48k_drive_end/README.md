@@ -4,7 +4,7 @@ Source: https://engineering.case.edu/bearingdatacenter/48k-drive-end-bearing-fau
 
 This folder contains all 52 MATLAB `.mat` files linked in the source page's data table. Files retain their original numbered filenames and downloaded contents.
 
-`manifest.csv` maps each filename to its source label, fault type, fault diameter (inches), motor load (HP), outer-race clock position when applicable, download URL, file size, SHA-256 checksum, and UTC download time. `source_page.html` records the page used to discover the links.
+`manifest.csv` maps each filename to its source label, fault type, fault diameter (inches), motor load (HP), outer-race clock position when applicable, download URL, file size, SHA-256 checksum, and UTC download time.
 
 The source table marks some fault/load/position combinations as unavailable; those have no download links. Other Bearing Data Center categories, including normal baseline data, are on separate pages and are outside this download.
 
