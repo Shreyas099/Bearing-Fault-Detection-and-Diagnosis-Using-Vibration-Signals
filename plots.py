@@ -102,6 +102,14 @@ def plot_metric_distributions(table, metrics=("rms", "kurtosis", "crest_factor",
     columns = 3
     rows = int(np.ceil(len(metrics) / columns))
     figure, axes = plt.subplots(rows, columns, figsize=(12, 3.2 * rows))
+    labels = {
+        "rms": ("Vibration level", "RMS acceleration (g)"),
+        "kurtosis": ("Impulsiveness", "Pearson kurtosis (unitless)"),
+        "crest_factor": ("Peak relative to RMS", "Peak / RMS (unitless)"),
+        "env_BPFI": ("Inner-race signature (BPFI)", "Peaks / background (unitless)"),
+        "env_BPFO": ("Outer-race signature (BPFO)", "Peaks / background (unitless)"),
+        "env_BSF": ("Ball-spin signature (BSF)", "Peaks / background (unitless)"),
+    }
 
     for axis, metric in zip(np.ravel(axes), metrics):
         groups = [table.loc[table["fault_type"] == name, metric] for name in order]
@@ -114,7 +122,8 @@ def plot_metric_distributions(table, metrics=("rms", "kurtosis", "crest_factor",
             axis.axhline(limits[metric], color="black", linestyle="--",
                          linewidth=1, label="healthy limit")
             axis.legend(loc="upper left", fontsize=8)
-        axis.set_title(metric)
+        title, ylabel = labels.get(metric, (metric, "Feature value"))
+        axis.set(title=title, ylabel=ylabel)
         axis.grid(alpha=0.3)
     for axis in np.ravel(axes)[len(metrics):]:
         axis.set_visible(False)
